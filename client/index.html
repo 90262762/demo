@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MERN Commerce</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  </head>
+  <body class="bg-slate-100 text-slate-800">
+    <div id="root"></div>
+
+    <script type="text/babel">
+      const { useEffect, useMemo, useState } = React;
+
+      const initialShipping = {
+        fullName: 'John Doe',
+        address: '123 Market Street',
+        city: 'New York',
+        postalCode: '10001',
+        country: 'USA',
+      };
+
+      function App() {
+        const [products, setProducts] = useState([]);
+        const [cart, setCart] = useState([]);
+        const [orders, setOrders] = useState([]);
+        const [token, setToken] = useState(localStorage.getItem('token') || '');
+        const [user, setUser] = useState(JSON.parse(localStorage.getItem('user') || 'null'));
+        const [authForm, setAuthForm] = useState({ name: '', email: '', password: '', mode: 'login' });
+        const [shippingAddress, setShippingAddress] = useState(initialShipping);
+        const [message, setMessage] = useState('');
+        const [search, setSearch] = useState('');
+        const [newProduct, setNewProduct] = useState({ name: '', description: '', category: '', brand: '', price: '', stock: '' });
+
+        const api = async (url, options = {}) => {
+          const response = await fetch(url, {
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+              ...(options.headers || {}),
+            },
+            ...options,
+          });
+
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.message || 'Request failed');
+          return data;
+        };
+
+        const loadProducts = async () => {
+          const data = await api(`/api/products${search ? `?q=${encodeURIComponent(search)}` : ''}`);
+          setProducts(data);
+        };
+
+        const loadCart = async () => {
+          if (!token) return;
+          const data = await api('/api/cart');
+          setCart(data);
+        };
+
+        const loadOrders = async () => {
+          if (!token) return;
+          const data = await api('/api/orders/mine');
+          setOrders(data);
+        };
+
+        useEffect(() => {
+          loadProducts().catch((error) => setMessage(error.message));
+        }, [search]);
+
+        useEffect(() => {
+          if (token) {
+            loadCart().catch((error) => setMessage(error.message));
+            loadOrders().catch((error) => setMessage(error.message));
+          }
+        }, [token]);
+
+        const subtotal = useMemo(
+          () => cart.reduce((sum, item) => sum + item.product.price * item.quantity, 0),
+          [cart]
+        );
+
+        const handleAuth = async (event) => {
+          event.preventDefault();
+          try {
+            const endpoint = authForm.mode === 'login' ? '/api/auth/login' : '/api/auth/register';
+            const payload = authForm.mode === 'login'
+              ? { email: authForm.email, password: authForm.password }
+              : { name: authForm.name, email: authForm.email, password: authForm.password };
+
+            const data = await api(endpoint, { method: 'POST', body: JSON.stringify(payload) });
+            setToken(data.token);
+            setUser({ _id: data._id, name: data.name, email: data.email, isAdmin: data.isAdmin });
+            localStorage.setItem('token', data.token);
+            localStorage.setItem('user', JSON.stringify({ _id: data._id, name: data.name, email: data.email, isAdmin: data.isAdmin }));
+            setMessage(`Welcome, ${data.name}!`);
+          } catch (error) {
+            setMessage(error.message);
+          }
+        };
+
+        const logout = () => {
+          setToken('');
+          setUser(null);
+          setCart([]);
+          localStorage.removeItem('token');
+          localStorage.removeItem('user');
+          setMessage('You have been logged out.');
+        };
+
+        const seedProducts = async () => {
+          try {
+            await api('/api/seed/products', { method: 'POST' });
+            await loadProducts();
+            setMessage('Sample products loaded.');
+          } catch (error) {
+            setMessage(error.message);
+          }
+        };
+
+        const addToCart = async (productId) => {
+          if (!token) return setMessage('Please login to add products to cart.');
+          try {
+            const data = await api('/api/cart', {
+              method: 'POST',
+              body: JSON.stringify({ productId, quantity: 1 }),
+            });
+            setCart(data);
+            setMessage('Product added to cart.');
+          } catch (error) {
+            setMessage(error.message);
+          }
+        };
+
+        const updateQuantity = async (productId, quantity) => {
+          try {
+            const data = await api(`/api/cart/${productId}`, {
+              method: 'PUT',
+              body: JSON.stringify({ quantity }),
+            });
+            setCart(data);
+          } catch (error) {
+            setMessage(error.message);
+          }
+        };
+
+        const removeFromCart = async (productId) => {
+          try {
+            const data = await api(`/api/cart/${productId}`, { method: 'DELETE' });
+            setCart(data);
+          } catch (error) {
+            setMessage(error.message);
+          }
+        };
+
+        const placeOrder = async () => {
+          try {
+            await api('/api/orders', {
+              method: 'POST',
+              body: JSON.stringify({ shippingAddress, paymentMethod: 'Cash on Delivery' }),
+            });
+            await loadCart();
+            await loadOrders();
+            setMessage('Order placed successfully.');
+          } catch (error) {
+            setMessage(error.message);
+          }
+        };
+
+        const createProduct = async (event) => {
+          event.preventDefault();
+          try {
+            await api('/api/products', {
+              method: 'POST',
+              body: JSON.stringify({
+                ...newProduct,
+                price: Number(newProduct.price),
+                stock: Number(newProduct.stock),
+              }),
+            });
+            setNewProduct({ name: '', description: '', category: '', brand: '', price: '', stock: '' });
+            await loadProducts();
+            setMessage('Product created successfully.');
+          } catch (error) {
+            setMessage(error.message);
+          }
+        };
+
+        return (
+          <div className="min-h-screen">
+            <header className="bg-slate-900 text-white p-4 shadow-md">
+              <div className="max-w-6xl mx-auto flex flex-wrap gap-3 items-center justify-between">
+                <h1 className="text-2xl font-bold">MERN Commerce</h1>
+                <div className="flex gap-2 items-center">
+                  <input
+                    className="px-3 py-2 rounded text-slate-900"
+                    placeholder="Search products"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                  />
+                  <button className="bg-emerald-500 px-3 py-2 rounded" onClick={seedProducts}>Seed</button>
+                  {user ? (
+                    <>
+                      <span className="text-sm">{user.name}</span>
+                      <button className="bg-rose-500 px-3 py-2 rounded" onClick={logout}>Logout</button>
+                    </>
+                  ) : (
+                    <span className="text-sm">Guest</span>
+                  )}
+                </div>
+              </div>
+            </header>
+
+            <main className="max-w-6xl mx-auto p-4 grid gap-6 lg:grid-cols-3">
+              <section className="lg:col-span-2 space-y-4">
+                <h2 className="text-xl font-semibold">Products</h2>
+                <div className="grid md:grid-cols-2 gap-4">
+                  {products.map((product) => (
+                    <article key={product._id} className="bg-white rounded-lg shadow p-4 space-y-2">
+                      <img src={product.image} alt={product.name} className="w-full h-44 object-cover rounded" />
+                      <h3 className="font-semibold">{product.name}</h3>
+                      <p className="text-sm text-slate-600">{product.description}</p>
+                      <div className="text-sm">{product.brand} · {product.category}</div>
+                      <div className="font-bold text-lg">${product.price.toFixed(2)}</div>
+                      <button className="bg-slate-900 text-white px-3 py-2 rounded w-full" onClick={() => addToCart(product._id)}>
+                        Add to Cart
+                      </button>
+                    </article>
+                  ))}
+                </div>
+              </section>
+
+              <section className="space-y-4">
+                <div className="bg-white rounded-lg shadow p-4">
+                  <h2 className="font-semibold mb-3">Account</h2>
+                  <form onSubmit={handleAuth} className="space-y-2">
+                    {authForm.mode === 'register' && (
+                      <input className="w-full border rounded px-3 py-2" placeholder="Name" value={authForm.name} onChange={(e) => setAuthForm({ ...authForm, name: e.target.value })} />
+                    )}
+                    <input className="w-full border rounded px-3 py-2" placeholder="Email" value={authForm.email} onChange={(e) => setAuthForm({ ...authForm, email: e.target.value })} />
+                    <input className="w-full border rounded px-3 py-2" type="password" placeholder="Password" value={authForm.password} onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })} />
+                    <button className="bg-indigo-600 text-white px-3 py-2 rounded w-full">{authForm.mode === 'login' ? 'Login' : 'Register'}</button>
+                  </form>
+                  <button className="text-indigo-600 text-sm mt-2" onClick={() => setAuthForm({ ...authForm, mode: authForm.mode === 'login' ? 'register' : 'login' })}>
+                    Switch to {authForm.mode === 'login' ? 'Register' : 'Login'}
+                  </button>
+                </div>
+
+                <div className="bg-white rounded-lg shadow p-4">
+                  <h2 className="font-semibold">Cart</h2>
+                  <div className="space-y-2 mt-3">
+                    {cart.map((item) => (
+                      <div key={item.product._id} className="border rounded p-2 text-sm">
+                        <div className="font-medium">{item.product.name}</div>
+                        <div className="flex gap-2 items-center mt-1">
+                          <input type="number" min="1" className="border rounded px-2 py-1 w-16" value={item.quantity} onChange={(e) => updateQuantity(item.product._id, Number(e.target.value))} />
+                          <button className="text-rose-600" onClick={() => removeFromCart(item.product._id)}>Remove</button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="mt-3 font-semibold">Subtotal: ${subtotal.toFixed(2)}</p>
+                  <button className="bg-emerald-600 text-white px-3 py-2 rounded w-full mt-2" onClick={placeOrder}>
+                    Place Order
+                  </button>
+                </div>
+
+                {user?.isAdmin && (
+                  <div className="bg-white rounded-lg shadow p-4">
+                    <h2 className="font-semibold mb-2">Admin: Add Product</h2>
+                    <form className="space-y-2" onSubmit={createProduct}>
+                      {['name', 'description', 'category', 'brand', 'price', 'stock'].map((field) => (
+                        <input
+                          key={field}
+                          className="w-full border rounded px-3 py-2"
+                          placeholder={field}
+                          value={newProduct[field]}
+                          onChange={(e) => setNewProduct({ ...newProduct, [field]: e.target.value })}
+                        />
+                      ))}
+                      <button className="bg-slate-900 text-white px-3 py-2 rounded w-full">Save Product</button>
+                    </form>
+                  </div>
+                )}
+
+                <div className="bg-white rounded-lg shadow p-4">
+                  <h2 className="font-semibold">My Orders</h2>
+                  <ul className="mt-2 text-sm space-y-1">
+                    {orders.map((order) => (
+                      <li key={order._id} className="border rounded p-2">
+                        #{order._id.slice(-6)} · ${order.totalPrice.toFixed(2)} · {new Date(order.createdAt).toLocaleDateString()}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                {message && <p className="bg-amber-50 border border-amber-300 text-amber-800 p-3 rounded">{message}</p>}
+              </section>
+            </main>
+          </div>
+        );
+      }
+
+      ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+    </script>
+  </body>
+</html>
